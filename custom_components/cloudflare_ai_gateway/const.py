@@ -130,7 +130,9 @@ class CloudflareAIGatewayRuntimeData:
 # Supported Workers AI image generation models
 SUPPORTED_IMAGE_MODELS = [
     "@cf/black-forest-labs/flux-1-schnell",
-    "@cf/stabilityai/stable-diffusion-xl-base-1.0",
-    "@cf/bytedance/stable-diffusion-xl-lightning",
-    "@cf/lykon/dreamshaper-8-lcm",
+    "@cf/black-forest-labs/flux-2-klein-4b",
+    "@cf/black-forest-labs/flux-2-klein-9b",
+    "@cf/black-forest-labs/flux-2-dev",
+    "@cf/leonardo/lucid-origin",
+    "@cf/leonardo/phoenix-1.0",
 ]
