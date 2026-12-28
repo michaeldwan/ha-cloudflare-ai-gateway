@@ -743,3 +743,33 @@ async def test_reconfigure_image_model_subentry(
 
     updated_subentry = mock_config_entry_with_image_model.subentries[subentry.subentry_id]
     assert updated_subentry.data[CONF_IMAGE_MODEL] == "@cf/stabilityai/stable-diffusion-xl-base-1.0"
+
+
+async def test_creating_image_model_subentry_allows_up_to_50_steps(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_init_component: None,
+) -> None:
+    """Test image subentry flow accepts inference steps above 20 up to 50."""
+    result = await hass.config_entries.subentries.async_init(
+        (mock_config_entry.entry_id, SUBENTRY_TYPE_AI_TASK_IMAGE),
+        context={"source": "user"},
+    )
+    assert result["type"] is FlowResultType.FORM
+
+    with patch(
+        "custom_components.cloudflare_ai_gateway.config_flow.validate_model",
+        new_callable=AsyncMock,
+    ):
+        result = await hass.config_entries.subentries.async_configure(
+            result["flow_id"],
+            {
+                "name": "Phoenix Image Model",
+                CONF_IMAGE_MODEL: "@cf/leonardo/phoenix-1.0",
+                CONF_IMAGE_WIDTH: 1024,
+                CONF_IMAGE_HEIGHT: 1024,
+                CONF_IMAGE_STEPS: 50,
+            },
+        )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_IMAGE_STEPS] == 50
