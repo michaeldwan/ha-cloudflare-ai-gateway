@@ -134,3 +134,20 @@ SUPPORTED_IMAGE_MODELS = [
     "@cf/bytedance/stable-diffusion-xl-lightning",
     "@cf/lykon/dreamshaper-8-lcm",
 ]
+
+# FLUX.2 models require multipart/form-data instead of application/json
+FLUX2_MULTIPART_IMAGE_MODELS = frozenset(
+    {
+        "@cf/black-forest-labs/flux-2-klein-4b",
+        "@cf/black-forest-labs/flux-2-klein-9b",
+        "@cf/black-forest-labs/flux-2-dev",
+    }
+)
+
+# Distilled FLUX.2 Klein models use a fixed 4-step schedule and do not accept a steps parameter
+FIXED_STEP_IMAGE_MODELS = frozenset(
+    {
+        "@cf/black-forest-labs/flux-2-klein-4b",
+        "@cf/black-forest-labs/flux-2-klein-9b",
+    }
+)

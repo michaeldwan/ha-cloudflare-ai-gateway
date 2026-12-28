@@ -495,7 +495,7 @@ class CloudflareImageSubentryFlowHandler(CloudflareBaseSubentryFlowHandler):
                 vol.Optional(
                     CONF_IMAGE_STEPS,
                     default=options.get(CONF_IMAGE_STEPS, DEFAULT_IMAGE_STEPS),
-                ): NumberSelector(NumberSelectorConfig(min=1, max=20, step=1)),
+                ): NumberSelector(NumberSelectorConfig(min=1, max=50, step=1)),
             }
         )
 

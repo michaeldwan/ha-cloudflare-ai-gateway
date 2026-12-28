@@ -9,6 +9,7 @@ import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 import voluptuous as vol
 
+from custom_components.cloudflare_ai_gateway.ai_task import _build_image_request_kwargs
 from custom_components.cloudflare_ai_gateway.const import (
     CONF_ACCOUNT_ID,
     CONF_CF_API_TOKEN,
@@ -693,3 +694,148 @@ async def test_generate_image_permission_denied_error(
                 entity_id=entity_id,
                 instructions="A cat",
             )
+
+
+@pytest.mark.parametrize(
+    ("model", "steps", "expected_fields"),
+    [
+        (
+            "@cf/black-forest-labs/flux-2-klein-9b",
+            20,
+            {"prompt": (None, "A cat"), "width": (None, "1024"), "height": (None, "1024")},
+        ),
+        (
+            "@cf/black-forest-labs/flux-2-klein-4b",
+            4,
+            {"prompt": (None, "A cat"), "width": (None, "1024"), "height": (None, "1024")},
+        ),
+        (
+            "@cf/black-forest-labs/flux-2-dev",
+            25,
+            {
+                "prompt": (None, "A cat"),
+                "width": (None, "1024"),
+                "height": (None, "1024"),
+                "steps": (None, "25"),
+            },
+        ),
+    ],
+    ids=["flux-2-klein-9b", "flux-2-klein-4b", "flux-2-dev"],
+)
+def test_build_image_request_kwargs_flux2_multipart(
+    model: str,
+    steps: int,
+    expected_fields: dict[str, tuple[None, str]],
+) -> None:
+    """Test FLUX.2 models use multipart form-data and omit fixed steps for Klein."""
+    kwargs = _build_image_request_kwargs(model, "A cat", 1024, 1024, steps)
+    assert "json" not in kwargs
+    assert kwargs == {"files": expected_fields}
+
+
+def test_build_image_request_kwargs_flux1_caps_steps() -> None:
+    """Test FLUX.1 Schnell sends JSON with steps capped at 8."""
+    kwargs = _build_image_request_kwargs("@cf/black-forest-labs/flux-1-schnell", "A cat", 1024, 1024, 20)
+    assert "files" not in kwargs
+    assert kwargs == {
+        "json": {
+            "prompt": "A cat",
+            "width": 1024,
+            "height": 1024,
+            "num_steps": 20,
+            "steps": 8,
+        }
+    }
+
+
+def test_build_image_request_kwargs_leonardo_json() -> None:
+    """Test Leonardo models send JSON with num_steps and no steps alias."""
+    kwargs = _build_image_request_kwargs("@cf/leonardo/lucid-origin", "A cat", 1024, 1024, 25)
+    assert "files" not in kwargs
+    assert kwargs == {
+        "json": {
+            "prompt": "A cat",
+            "width": 1024,
+            "height": 1024,
+            "num_steps": 25,
+        }
+    }
+
+
+async def test_generate_image_flux2_sends_multipart_and_detects_jpeg(
+    hass: HomeAssistant,
+) -> None:
+    """Test end-to-end FLUX.2 Klein 9B request uses files= and sniffs JPEG MIME type."""
+    entry = MockConfigEntry(
+        title="Cloudflare AI Gateway",
+        domain=DOMAIN,
+        data={
+            CONF_ACCOUNT_ID: "test-account-id",
+            CONF_GATEWAY_ID: "test-gateway",
+            CONF_CF_API_TOKEN: "test-cf-token",
+        },
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    CONF_IMAGE_MODEL: "@cf/black-forest-labs/flux-2-klein-9b",
+                    CONF_IMAGE_WIDTH: 1024,
+                    CONF_IMAGE_HEIGHT: 1024,
+                    CONF_IMAGE_STEPS: 20,
+                },
+                subentry_type=SUBENTRY_TYPE_AI_TASK_IMAGE,
+                title="FLUX.2 Klein 9B",
+                unique_id=None,
+            ),
+        ],
+    )
+    entry.add_to_hass(hass)
+
+    cf_response = MagicMock()
+    cf_response.status_code = 200
+    cf_response.json.return_value = {"success": True, "result": {"status": "active"}}
+
+    with (
+        patch("custom_components.cloudflare_ai_gateway.get_async_client") as mock_get_client,
+        patch("custom_components.cloudflare_ai_gateway.validate_model", new_callable=AsyncMock),
+        patch("custom_components.cloudflare_ai_gateway.coordinator.get_async_client") as mock_gql_client,
+    ):
+        mock_http = AsyncMock()
+        mock_get_client.return_value = mock_http
+        mock_http.get.return_value = cf_response
+
+        mock_gql_http = AsyncMock()
+        mock_gql_client.return_value = mock_gql_http
+        mock_gql_http.post.side_effect = httpx.TimeoutException("mock")
+
+        await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+    entity_ids = hass.states.async_entity_ids("ai_task")
+    entity_id = next(eid for eid in entity_ids if eid != "ai_task.home_assistant")
+
+    fake_jpeg = b"\xff\xd8\xff\xe0" + b"\x00" * 50
+    fake_b64 = base64.b64encode(fake_jpeg).decode()
+    mock_response = MagicMock()
+    mock_response.json.return_value = {"result": {"image": fake_b64}}
+    mock_response.raise_for_status = MagicMock()
+
+    with patch("custom_components.cloudflare_ai_gateway.ai_task.get_async_client") as mock_get_client:
+        mock_http = AsyncMock()
+        mock_get_client.return_value = mock_http
+        mock_http.post.return_value = mock_response
+
+        result = await ai_task.async_generate_image(
+            hass,
+            task_name="test_flux2_jpeg",
+            entity_id=entity_id,
+            instructions="A quilled cat",
+        )
+
+    assert result["mime_type"] == "image/jpeg"
+    call_kwargs = mock_http.post.call_args[1]
+    assert "json" not in call_kwargs
+    assert call_kwargs["files"] == {
+        "prompt": (None, "A quilled cat"),
+        "width": (None, "1024"),
+        "height": (None, "1024"),
+    }

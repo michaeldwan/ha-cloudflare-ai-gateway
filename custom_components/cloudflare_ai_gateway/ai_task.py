@@ -29,6 +29,8 @@ from .const import (
     DEFAULT_IMAGE_STEPS,
     DEFAULT_IMAGE_WIDTH,
     DOMAIN,
+    FIXED_STEP_IMAGE_MODELS,
+    FLUX2_MULTIPART_IMAGE_MODELS,
     LOGGER,
     SUBENTRY_TYPE_AI_TASK_DATA,
     SUBENTRY_TYPE_AI_TASK_IMAGE,
@@ -110,6 +112,35 @@ class CloudflareAIGatewayDataTaskEntity(
         )
 
 
+def _build_image_request_kwargs(
+    model: str,
+    prompt: str,
+    width: int,
+    height: int,
+    steps: int,
+) -> dict[str, Any]:
+    """Build httpx.AsyncClient.post kwargs for a Workers AI image model."""
+    if model in FLUX2_MULTIPART_IMAGE_MODELS or model.startswith("@cf/black-forest-labs/flux-2-"):
+        fields: dict[str, tuple[None, str]] = {
+            "prompt": (None, prompt),
+            "width": (None, str(width)),
+            "height": (None, str(height)),
+        }
+        if model not in FIXED_STEP_IMAGE_MODELS:
+            fields["steps"] = (None, str(steps))
+        return {"files": fields}
+
+    payload: dict[str, Any] = {
+        "prompt": prompt,
+        "width": width,
+        "height": height,
+        "num_steps": steps,
+    }
+    if model == "@cf/black-forest-labs/flux-1-schnell":
+        payload["steps"] = min(steps, 8)
+    return {"json": payload}
+
+
 class CloudflareAIGatewayImageTaskEntity(
     ai_task.AITaskEntity,
 ):
@@ -173,6 +204,13 @@ class CloudflareAIGatewayImageTaskEntity(
 
         client = get_async_client(self.hass)
         try:
+            request_kwargs = _build_image_request_kwargs(
+                model=model,
+                prompt=task.instructions,
+                width=width,
+                height=height,
+                steps=steps,
+            )
             response = await client.post(
                 url,
                 # Workers AI via gateway requires both headers:
@@ -181,12 +219,7 @@ class CloudflareAIGatewayImageTaskEntity(
                     "cf-aig-authorization": f"Bearer {cf_api_token}",
                     "Authorization": f"Bearer {cf_api_token}",
                 },
-                json={
-                    "prompt": task.instructions,
-                    "width": width,
-                    "height": height,
-                    "num_steps": steps,
-                },
+                **request_kwargs,
                 timeout=60.0,
             )
             response.raise_for_status()
@@ -248,7 +281,7 @@ class CloudflareAIGatewayImageTaskEntity(
         return ai_task.GenImageTaskResult(
             image_data=image_data,
             conversation_id=chat_log.conversation_id,
-            mime_type="image/png",
+            mime_type="image/jpeg" if image_data.startswith(b"\xff\xd8\xff") else "image/png",
             width=width,
             height=height,
             model=model,
